@@ -7,11 +7,11 @@ CampusFlow is a mobile lift-monitoring app for the CHRIST University Central Blo
 - **Overview:** Supabase Realtime status for all six lifts, freshness labels, and a visible camera preview.
 - **Lifts:** floor, Up/Down/Idle direction, people inside, updated time, and demo controls for Lifts 2–6.
 - **Queues:** separate Up and Down counts for Basement through 10th floor. Values can be adjusted for a demo.
-- **Cabin count:** on-device YOLO person detection for Lift 1 and the live camera preview.
+- **Cabin count:** on-device YOLO person detection for Lift 1 and the live camera preview. Switch between the phone's front and rear camera with the camera-switch control; the selected lens supplies both detection and floor OCR.
 - **Floor marker reading:** on-device OCR reads a visible floor marker or paper label (`B`/`Basement`, `G`/`Ground`, or a floor number). Two matching reads are required before accepting a floor. Direction is inferred from successive floor changes; it becomes Idle after the reading stays unchanged.
 - **Supabase:** `lift_status` and `lift_floor_queues` only. Both are configured for Realtime and use Row Level Security.
 
-The video is processed locally and is never uploaded. Supabase receives only Lift 1's floor, direction, aggregate count, and update time. The count is an estimate of people the model can see. People completely hidden behind others, unusual lighting, small/blurred bodies, mirrors, and camera angles can cause missed or duplicate detections. It is not a safety system and does not control a lift.
+The video is processed locally and is never uploaded. Supabase receives only Lift 1's floor (when OCR reads it), direction, aggregate count, and update time; the count can update even while a floor marker is not readable. The count is an estimate of people the model can see. People completely hidden behind others, unusual lighting, small/blurred bodies, mirrors, and camera angles can cause missed or duplicate detections. It is not a safety system and does not control a lift.
 
 ## Project structure
 
@@ -54,7 +54,7 @@ test/lift_models_test.dart        Floor-label and OCR parser tests
    flutter run
    ```
 
-6. Allow the camera permission prompt. CampusFlow starts the rear camera when opened, displays its preview, and releases the camera when the app is paused or closed. Use the **Pause** control to stop it manually. If permission was previously denied, enable Camera in Android Settings → Apps → CampusFlow → Permissions, then tap Retry in the app.
+6. Allow the camera permission prompt. CampusFlow starts the rear camera when opened, displays its live preview, and releases the camera when the app is paused or closed. Tap the camera-switch control in the preview to toggle between the front and rear lens; only one lens can be active at a time. Both YOLO person detection and ML Kit floor-label OCR use the selected lens. Use the **Pause** control to stop the camera manually. If permission was previously denied, enable Camera in Android Settings → Apps → CampusFlow → Permissions, then tap Retry in the app.
 
 To build a debug APK:
 

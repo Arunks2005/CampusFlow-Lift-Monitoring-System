@@ -21,18 +21,20 @@ class LiftRepository {
   /// The seeded demo row is writable by the publishable mobile client under
   /// RLS. Production sensor writes should go through a trusted Edge Function.
   Future<void> updateCameraLift({
-    required int floor,
-    required LiftDirection direction,
+    int? floor,
+    LiftDirection? direction,
     required int people,
   }) async {
+    final values = <String, dynamic>{
+      'inside_count': people,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (floor != null) values['current_floor'] = floor;
+    if (direction != null) values['direction'] = direction.databaseValue;
+
     final rows = await _client
         .from('lift_status')
-        .update({
-          'current_floor': floor,
-          'direction': direction.databaseValue,
-          'inside_count': people,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        })
+        .update(values)
         .eq('lift_id', 'lift_1')
         .eq('active', true)
         .eq('source', 'demo')

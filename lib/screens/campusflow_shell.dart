@@ -108,7 +108,25 @@ class _CampusFlowShellState extends State<CampusFlowShell>
       ),
       body: SafeArea(
         top: false,
-        child: IndexedStack(index: _selectedTab, children: pages),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) {
+            final slide = Tween<Offset>(
+              begin: const Offset(0.025, 0),
+              end: Offset.zero,
+            ).animate(animation);
+            return FadeTransition(
+              opacity: animation,
+              child: SlideTransition(position: slide, child: child),
+            );
+          },
+          child: KeyedSubtree(
+            key: ValueKey(_selectedTab),
+            child: pages[_selectedTab],
+          ),
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedTab,
@@ -346,7 +364,7 @@ class _CabinPage extends StatelessWidget {
         },
       ),
       const _InfoNote(
-        text: 'The model counts visible person-shaped detections, including people seen from behind. Fully hidden or heavily occluded people may be missed. Video stays on this device.',
+        text: 'Use the camera-switch button to choose the front or rear lens. The selected camera provides both the people estimate and floor-label OCR; point it into the cabin and keep the floor marker readable. People fully hidden behind others can be missed. Video stays on this device.',
       ),
     ],
   );
@@ -373,21 +391,29 @@ class CameraPanel extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (camera.isAvailable &&
-                      preview != null &&
-                      preview.value.isInitialized)
-                    CameraPreview(preview)
-                  else
-                    Container(
-                      color: const Color(0xFFE3F1EC),
-                      child: Center(
-                        child: Icon(
-                          Icons.photo_camera_outlined,
-                          size: 46,
-                          color: Colors.teal.shade700,
-                        ),
-                      ),
-                    ),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOut,
+                    child:
+                        camera.isAvailable &&
+                            preview != null &&
+                            preview.value.isInitialized
+                        ? CameraPreview(
+                            preview,
+                            key: ValueKey(preview.description.name),
+                          )
+                        : Container(
+                            key: const ValueKey('camera-placeholder'),
+                            color: const Color(0xFFE3F1EC),
+                            child: Center(
+                              child: Icon(
+                                Icons.photo_camera_outlined,
+                                size: 46,
+                                color: Colors.teal.shade700,
+                              ),
+                            ),
+                          ),
+                  ),
                   Positioned(
                     left: 12,
                     top: 12,
@@ -398,6 +424,31 @@ class CameraPanel extends StatelessWidget {
                       label: camera.isRunning ? 'CAMERA LIVE' : 'CAMERA OFF',
                     ),
                   ),
+                  if (camera.isAvailable)
+                    Positioned(
+                      left: 12,
+                      bottom: 12,
+                      child: _Pill(
+                        icon:
+                            camera.controller?.description.lensDirection ==
+                                CameraLensDirection.front
+                            ? Icons.camera_front_outlined
+                            : Icons.camera_rear_outlined,
+                        label: camera.activeCameraLabel.toUpperCase(),
+                      ),
+                    ),
+                  if (camera.isRunning && camera.canSwitchCamera)
+                    Positioned(
+                      right: 12,
+                      top: 10,
+                      child: IconButton.filledTonal(
+                        onPressed: camera.isStarting
+                            ? null
+                            : () => unawaited(camera.switchCamera()),
+                        icon: const Icon(Icons.cameraswitch_outlined),
+                        tooltip: 'Switch front/rear camera',
+                      ),
+                    ),
                   if (!camera.isRunning && !camera.isStarting)
                     Positioned(
                       right: 12,
@@ -435,11 +486,25 @@ class CameraPanel extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    'Cabin count: ${camera.peopleCount}   •   Floor: ${camera.detectedFloor == null ? 'waiting for marker' : floorLabel(camera.detectedFloor!)}',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 13,
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SizeTransition(
+                        sizeFactor: animation,
+                        alignment: Alignment.topCenter,
+                        child: child,
+                      ),
+                    ),
+                    child: Text(
+                      'People visible: ${camera.peopleCount}   •   Floor: ${camera.detectedFloor == null ? 'waiting for marker' : floorLabel(camera.detectedFloor!)}',
+                      key: ValueKey(
+                        '${camera.peopleCount}-${camera.detectedFloor}',
+                      ),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
                   if (camera.errorMessage != null) ...[
