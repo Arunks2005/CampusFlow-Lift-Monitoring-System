@@ -26,6 +26,7 @@ class CameraMonitorService extends ChangeNotifier {
   bool isAvailable = false;
   String? errorMessage;
   String statusMessage = 'Starting the camera…';
+  String detectedText = 'Waiting for a floor marker…';
   int? detectedFloor;
   int peopleCount = 0;
   DateTime? lastDetectionAt;
@@ -40,6 +41,9 @@ class CameraMonitorService extends ChangeNotifier {
   int? _previousConfirmedFloor;
   DateTime? _previousFloorTime;
   bool _inferenceBusy = false;
+
+  LiftDirection get direction => _direction;
+  String get cameraLensLabel => activeCameraLabel;
 
   bool get canSwitchCamera =>
       _availableCameras.any(
@@ -133,7 +137,8 @@ class CameraMonitorService extends ChangeNotifier {
     _preferredLensDirection = camera.lensDirection;
     final nextController = CameraController(
       camera,
-      ResolutionPreset.medium,
+      // Higher input detail helps the detector; inference stays single-frame.
+      ResolutionPreset.high,
       enableAudio: false,
       imageFormatGroup: Platform.isAndroid
           ? ImageFormatGroup.nv21
@@ -291,7 +296,12 @@ class CameraMonitorService extends ChangeNotifier {
     );
     final recognized = await _textRecognizer.processImage(input);
     if (_disposed) return;
-    final floor = parseFloorText(recognized.text);
+    final text = recognized.text.trim();
+    if (text.isNotEmpty && detectedText != text) {
+      detectedText = text;
+      notifyListeners();
+    }
+    final floor = parseFloorText(text);
     if (floor == null) return;
     if (_floorCandidate == floor) {
       _floorCandidateHits++;
@@ -331,7 +341,7 @@ class CameraMonitorService extends ChangeNotifier {
 
   Future<void> _publishIfReady({bool force = false}) async {
     final floor = detectedFloor;
-    if (_disposed) return;
+    if (_disposed || lastDetectionAt == null) return;
     final now = DateTime.now();
     if (!force &&
         now.difference(_lastPublishedAt) < const Duration(seconds: 15)) {

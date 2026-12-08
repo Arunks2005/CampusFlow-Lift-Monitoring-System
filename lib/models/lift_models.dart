@@ -61,28 +61,6 @@ class LiftStatus {
   bool get isStale => DateTime.now().difference(updatedAt).inSeconds > 90;
 }
 
-class FloorQueue {
-  const FloorQueue({
-    required this.floor,
-    required this.upCount,
-    required this.downCount,
-    required this.updatedAt,
-  });
-
-  final int floor;
-  final int upCount;
-  final int downCount;
-  final DateTime updatedAt;
-  int get total => upCount + downCount;
-
-  factory FloorQueue.fromMap(Map<String, dynamic> map) => FloorQueue(
-    floor: (map['floor_number'] as num).toInt(),
-    upCount: (map['up_count'] as num).toInt(),
-    downCount: (map['down_count'] as num).toInt(),
-    updatedAt: DateTime.parse(map['updated_at'] as String).toLocal(),
-  );
-}
-
 /// Converts OCR text into a floor number. Only floors -1 through 10 exist.
 int? parseFloorText(String text) {
   final normalized = text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9- ]'), ' ');
