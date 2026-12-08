@@ -17,6 +17,8 @@ class CameraMonitorService extends ChangeNotifier {
   final LiftRepository _repository;
 
   CameraController? controller;
+  List<CameraDescription> _availableCameras = const [];
+  CameraLensDirection _preferredLensDirection = CameraLensDirection.back;
   YoloModel? _personModel;
   final TextRecognizer _textRecognizer = TextRecognizer();
   bool isStarting = false;
@@ -24,6 +26,7 @@ class CameraMonitorService extends ChangeNotifier {
   bool isAvailable = false;
   String? errorMessage;
   String statusMessage = 'Starting the camera…';
+  String detectedText = 'Waiting for a floor marker…';
   int? detectedFloor;
   int peopleCount = 0;
   DateTime? lastDetectionAt;
@@ -39,6 +42,22 @@ class CameraMonitorService extends ChangeNotifier {
   DateTime? _previousFloorTime;
   bool _inferenceBusy = false;
 
+  LiftDirection get direction => _direction;
+  String get cameraLensLabel => activeCameraLabel;
+
+  bool get canSwitchCamera =>
+      _availableCameras.any(
+        (camera) => camera.lensDirection == CameraLensDirection.front,
+      ) &&
+      _availableCameras.any(
+        (camera) => camera.lensDirection == CameraLensDirection.back,
+      );
+
+  String get activeCameraLabel {
+    final lens = controller?.description.lensDirection;
+    return lens == CameraLensDirection.front ? 'Front camera' : 'Rear camera';
+  }
+
   Future<void> start() async {
     if (isStarting || isRunning || _disposed) return;
     isStarting = true;
@@ -51,41 +70,22 @@ class CameraMonitorService extends ChangeNotifier {
           'The live camera and AI count are available in the Android/iOS app.',
         );
       }
-      final cameras = await availableCameras();
-      if (cameras.isEmpty) {
+      _availableCameras = await availableCameras();
+      if (_availableCameras.isEmpty) {
         throw StateError('No camera was found on this device.');
       }
-      final camera = cameras.firstWhere(
-        (entry) => entry.lensDirection == CameraLensDirection.back,
-        orElse: () => cameras.first,
+      final preferredIndex = _availableCameras.indexWhere(
+        (camera) => camera.lensDirection == _preferredLensDirection,
       );
-
-      final nextController = CameraController(
-        camera,
-        ResolutionPreset.medium,
-        enableAudio: false,
-        imageFormatGroup: Platform.isAndroid
-            ? ImageFormatGroup.nv21
-            : ImageFormatGroup.bgra8888,
+      final rearIndex = _availableCameras.indexWhere(
+        (camera) => camera.lensDirection == CameraLensDirection.back,
       );
-      controller = nextController;
-      await nextController.initialize();
-      await nextController.lockCaptureOrientation(DeviceOrientation.portraitUp);
-      isAvailable = true;
-      statusMessage = 'Camera ready. Loading the people detector…';
-      notifyListeners();
-
-      _personModel = await YoloModel.load(
-        modelPath: 'assets/models/yolov8n_float16.tflite',
-        labelsPath: 'assets/models/coco_labels.txt',
-        accelerator: Accelerator.cpu,
-        numThreads: 4,
-      );
-      await nextController.startImageStream(_processFrame);
-      isRunning = true;
-      statusMessage =
-          'Live camera • detecting people and reading floor markers';
-      notifyListeners();
+      final index = preferredIndex >= 0
+          ? preferredIndex
+          : rearIndex >= 0
+          ? rearIndex
+          : 0;
+      await _activateCamera(_availableCameras[index]);
     } catch (error) {
       errorMessage = _friendlyError(error);
       statusMessage = 'Camera is not active';
@@ -95,6 +95,79 @@ class CameraMonitorService extends ChangeNotifier {
       isStarting = false;
       notifyListeners();
     }
+  }
+
+  /// Switches between the front and rear cameras while keeping the same
+  /// on-device detector and OCR recognizer alive.
+  Future<void> switchCamera() async {
+    if (isStarting || !isRunning || _disposed || !canSwitchCamera) return;
+    final currentLens = controller?.description.lensDirection;
+    if (currentLens == null) return;
+    final targetLens = currentLens == CameraLensDirection.front
+        ? CameraLensDirection.back
+        : CameraLensDirection.front;
+    final target = _availableCameras.firstWhere(
+      (camera) => camera.lensDirection == targetLens,
+    );
+
+    isStarting = true;
+    isRunning = false;
+    isAvailable = false;
+    errorMessage = null;
+    statusMessage =
+        'Switching to ${targetLens == CameraLensDirection.front ? 'front' : 'rear'} camera…';
+    notifyListeners();
+    try {
+      await _releaseCameraController();
+      _preferredLensDirection = targetLens;
+      await _activateCamera(target);
+    } catch (error) {
+      errorMessage = _friendlyError(error);
+      statusMessage = 'Camera could not be switched';
+      await _releaseCameraController();
+      isAvailable = false;
+      isRunning = false;
+    } finally {
+      isStarting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _activateCamera(CameraDescription camera) async {
+    _preferredLensDirection = camera.lensDirection;
+    final nextController = CameraController(
+      camera,
+      // Higher input detail helps the detector; inference stays single-frame.
+      ResolutionPreset.high,
+      enableAudio: false,
+      imageFormatGroup: Platform.isAndroid
+          ? ImageFormatGroup.nv21
+          : ImageFormatGroup.bgra8888,
+    );
+    controller = nextController;
+    await nextController.initialize();
+    await nextController.lockCaptureOrientation(DeviceOrientation.portraitUp);
+    if (_disposed) {
+      await nextController.dispose();
+      controller = null;
+      return;
+    }
+    isAvailable = true;
+    statusMessage = 'Camera ready. Preparing on-device detection…';
+    notifyListeners();
+
+    _personModel ??= await YoloModel.load(
+      modelPath: 'assets/models/yolov8n_float16.tflite',
+      labelsPath: 'assets/models/coco_labels.txt',
+      accelerator: Accelerator.cpu,
+      numThreads: 4,
+    );
+    if (_disposed) return;
+    await nextController.startImageStream(_processFrame);
+    isRunning = true;
+    statusMessage =
+        'Live • ${activeCameraLabel.toLowerCase()} • counting people and reading floor labels';
+    notifyListeners();
   }
 
   String _friendlyError(Object error) {
@@ -192,18 +265,24 @@ class CameraMonitorService extends ChangeNotifier {
     CameraImage image,
     CameraController cameraController,
   ) async {
-    if (image.planes.isEmpty) return;
+    if (image.planes.isEmpty || _disposed) return;
     final rotationDegrees = Platform.isAndroid
         ? CameraFrame.rotationFor(
             sensorOrientation: cameraController.description.sensorOrientation,
             deviceOrientation: CameraFrame.degreesFor(
               cameraController.value.deviceOrientation.name,
             ),
-            frontCamera: false,
+            frontCamera:
+                cameraController.description.lensDirection ==
+                CameraLensDirection.front,
           )
         : 0;
-    final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null) return;
+    // CameraX may report YUV_420_888 even when NV21 was requested. The
+    // camera package documents that its streamed bytes are NV21 in that
+    // configuration, which is the byte layout ML Kit expects here.
+    final format = Platform.isAndroid
+        ? InputImageFormat.nv21
+        : InputImageFormat.bgra8888;
     final rotation = InputImageRotationValue.fromRawValue(rotationDegrees);
     if (rotation == null) return;
     final input = InputImage.fromBytes(
@@ -216,7 +295,13 @@ class CameraMonitorService extends ChangeNotifier {
       ),
     );
     final recognized = await _textRecognizer.processImage(input);
-    final floor = parseFloorText(recognized.text);
+    if (_disposed) return;
+    final text = recognized.text.trim();
+    if (text.isNotEmpty && detectedText != text) {
+      detectedText = text;
+      notifyListeners();
+    }
+    final floor = parseFloorText(text);
     if (floor == null) return;
     if (_floorCandidate == floor) {
       _floorCandidateHits++;
@@ -233,7 +318,7 @@ class CameraMonitorService extends ChangeNotifier {
         _direction = LiftDirection.idle;
         statusMessage = 'Reading ${floorLabel(floor)} • idle';
         notifyListeners();
-        await _publishIfReady(force: true);
+        unawaited(_publishIfReady(force: true));
       }
       return;
     }
@@ -251,12 +336,12 @@ class CameraMonitorService extends ChangeNotifier {
     statusMessage =
         'Reading ${floorLabel(floor)} • ${_direction.label.toLowerCase()}';
     notifyListeners();
-    await _publishIfReady(force: true);
+    unawaited(_publishIfReady(force: true));
   }
 
   Future<void> _publishIfReady({bool force = false}) async {
     final floor = detectedFloor;
-    if (floor == null || _disposed) return;
+    if (_disposed || lastDetectionAt == null) return;
     final now = DateTime.now();
     if (!force &&
         now.difference(_lastPublishedAt) < const Duration(seconds: 15)) {
@@ -266,7 +351,7 @@ class CameraMonitorService extends ChangeNotifier {
     try {
       await _repository.updateCameraLift(
         floor: floor,
-        direction: _direction,
+        direction: floor == null ? null : _direction,
         people: peopleCount,
       );
       errorMessage = null;
@@ -284,6 +369,14 @@ class CameraMonitorService extends ChangeNotifier {
   }
 
   Future<void> _stopResources() async {
+    await _releaseCameraController();
+    final model = _personModel;
+    _personModel = null;
+    if (model != null) await model.dispose();
+    isAvailable = false;
+  }
+
+  Future<void> _releaseCameraController() async {
     final activeController = controller;
     controller = null;
     if (activeController != null) {
@@ -291,22 +384,25 @@ class CameraMonitorService extends ChangeNotifier {
         if (activeController.value.isStreamingImages) {
           await activeController.stopImageStream();
         }
+        while (_inferenceBusy) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
         await activeController.dispose();
       } catch (_) {
         // The camera may already have been released by Android/iOS lifecycle.
       }
     }
-    final model = _personModel;
-    _personModel = null;
-    if (model != null) await model.dispose();
-    isAvailable = false;
   }
 
   @override
   void dispose() {
     _disposed = true;
-    unawaited(_stopResources());
-    unawaited(_textRecognizer.close());
+    unawaited(_disposeResources());
     super.dispose();
+  }
+
+  Future<void> _disposeResources() async {
+    await _stopResources();
+    await _textRecognizer.close();
   }
 }

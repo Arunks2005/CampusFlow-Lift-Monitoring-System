@@ -20,7 +20,6 @@ class _CampusFlowShellState extends State<CampusFlowShell>
   late final LiftRepository _repository;
   late final CameraMonitorService _camera;
   late final Stream<List<LiftStatus>> _liftsStream;
-  late final Stream<List<FloorQueue>> _queuesStream;
   int _selectedTab = 0;
 
   @override
@@ -30,7 +29,6 @@ class _CampusFlowShellState extends State<CampusFlowShell>
     _repository = LiftRepository(Supabase.instance.client);
     _camera = CameraMonitorService(_repository);
     _liftsStream = _repository.watchLifts();
-    _queuesStream = _repository.watchQueues();
     unawaited(_camera.start());
   }
 
@@ -56,8 +54,7 @@ class _CampusFlowShellState extends State<CampusFlowShell>
   Widget build(BuildContext context) {
     final pages = [
       _OverviewPage(lifts: _liftsStream, camera: _camera),
-      _LiftsPage(lifts: _liftsStream, repository: _repository),
-      _QueuesPage(queues: _queuesStream, repository: _repository),
+      _FloorTrackingPage(lifts: _liftsStream, camera: _camera),
       _CabinPage(lifts: _liftsStream, camera: _camera),
     ];
     return Scaffold(
@@ -94,14 +91,17 @@ class _CampusFlowShellState extends State<CampusFlowShell>
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 18),
-            child: Icon(
-              Icons.circle,
-              size: 10,
-              color: _camera.isRunning
-                  ? const Color(0xFF159675)
-                  : Colors.orange,
+          AnimatedBuilder(
+            animation: _camera,
+            builder: (context, _) => Padding(
+              padding: const EdgeInsets.only(right: 18),
+              child: Icon(
+                Icons.circle,
+                size: 10,
+                color: _camera.isRunning
+                    ? const Color(0xFF159675)
+                    : Colors.orange,
+              ),
             ),
           ),
         ],
@@ -120,11 +120,7 @@ class _CampusFlowShellState extends State<CampusFlowShell>
           ),
           NavigationDestination(
             icon: Icon(Icons.elevator_outlined),
-            label: 'Lifts',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            label: 'Queues',
+            label: 'Floor tracking',
           ),
           NavigationDestination(
             icon: Icon(Icons.people_alt_outlined),
@@ -161,10 +157,10 @@ class _OverviewPage extends StatelessWidget {
             return const _LoadingCard();
           }
           final data = snapshot.data!;
-          final totalPeople = data.fold<int>(
-            0,
-            (sum, lift) => sum + lift.insideCount,
-          );
+          final cameraLift = data
+              .where((lift) => lift.id == 'lift_1')
+              .firstOrNull;
+          final totalPeople = cameraLift?.insideCount ?? camera.peopleCount;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -172,7 +168,7 @@ class _OverviewPage extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _MetricCard(
-                      label: 'Lifts monitored',
+                      label: 'Lifts listed',
                       value: '${data.length}',
                       icon: Icons.elevator_outlined,
                     ),
@@ -180,7 +176,7 @@ class _OverviewPage extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _MetricCard(
-                      label: 'People inside',
+                      label: 'People in Lift 1',
                       value: '$totalPeople',
                       icon: Icons.people_alt_outlined,
                     ),
@@ -190,7 +186,8 @@ class _OverviewPage extends StatelessWidget {
               const SizedBox(height: 22),
               _SectionHeading(
                 title: 'Lift status',
-                subtitle: 'Latest stored values',
+                subtitle:
+                    'Lift 1 uses this camera; remaining lifts await data feeds',
               ),
               const SizedBox(height: 10),
               for (final lift in data) LiftStatusCard(lift: lift),
@@ -202,18 +199,20 @@ class _OverviewPage extends StatelessWidget {
   );
 }
 
-class _LiftsPage extends StatelessWidget {
-  const _LiftsPage({required this.lifts, required this.repository});
+class _FloorTrackingPage extends StatelessWidget {
+  const _FloorTrackingPage({required this.lifts, required this.camera});
   final Stream<List<LiftStatus>> lifts;
-  final LiftRepository repository;
+  final CameraMonitorService camera;
 
   @override
   Widget build(BuildContext context) => _PageFrame(
     children: [
       const _SectionHeading(
-        title: 'All lifts',
-        subtitle: 'Floor, movement and cabin count',
+        title: 'Lift floor tracking',
+        subtitle: 'Camera OCR reads a visible floor marker',
       ),
+      const SizedBox(height: 14),
+      CameraPanel(camera: camera, previewHeight: 360),
       const SizedBox(height: 12),
       StreamBuilder<List<LiftStatus>>(
         stream: lifts,
@@ -224,56 +223,17 @@ class _LiftsPage extends StatelessWidget {
           if (!snapshot.hasData) {
             return const _LoadingCard();
           }
-          return Column(
-            children: [
-              for (final lift in snapshot.data!) ...[
-                LiftStatusCard(lift: lift),
-                if (lift.id != 'lift_1')
-                  _DemoControls(lift: lift, repository: repository),
-              ],
-            ],
-          );
+          final lift = snapshot.data!
+              .where((item) => item.id == 'lift_1')
+              .firstOrNull;
+          if (lift == null) {
+            return const _InfoNote(text: 'Lift 1 is not in the database yet.');
+          }
+          return LiftStatusCard(lift: lift);
         },
       ),
       const _InfoNote(
-        text: 'Lift 1 is camera-driven. Lifts 2–6 are demo controls until their data source is connected.',
-      ),
-    ],
-  );
-}
-
-class _QueuesPage extends StatelessWidget {
-  const _QueuesPage({required this.queues, required this.repository});
-  final Stream<List<FloorQueue>> queues;
-  final LiftRepository repository;
-
-  @override
-  Widget build(BuildContext context) => _PageFrame(
-    children: [
-      const _SectionHeading(
-        title: 'Floor queues',
-        subtitle: 'Separate Up and Down waiting counts',
-      ),
-      const SizedBox(height: 12),
-      StreamBuilder<List<FloorQueue>>(
-        stream: queues,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return _ErrorCard(message: snapshot.error.toString());
-          }
-          if (!snapshot.hasData) {
-            return const _LoadingCard();
-          }
-          return Column(
-            children: [
-              for (final queue in snapshot.data!)
-                _QueueCard(queue: queue, repository: repository),
-            ],
-          );
-        },
-      ),
-      const _InfoNote(
-        text: 'Queue values are currently manual demo values. Camera-based queue counting can be added as a separate module.',
+        text: 'The floor and direction update after two matching OCR readings. Hold a clear marker (B, G, or 1–10) in view. The app stores floor, direction, people count and timestamp; it never uploads video.',
       ),
     ],
   );
@@ -292,7 +252,7 @@ class _CabinPage extends StatelessWidget {
         subtitle: 'Estimate people visible inside Lift 1',
       ),
       const SizedBox(height: 14),
-      CameraPanel(camera: camera),
+      CameraPanel(camera: camera, previewHeight: 360),
       const SizedBox(height: 12),
       StreamBuilder<List<LiftStatus>>(
         stream: lifts,
@@ -353,9 +313,15 @@ class _CabinPage extends StatelessWidget {
 }
 
 class CameraPanel extends StatelessWidget {
-  const CameraPanel({required this.camera, this.compact = false, super.key});
+  const CameraPanel({
+    required this.camera,
+    this.compact = false,
+    this.previewHeight,
+    super.key,
+  });
   final CameraMonitorService camera;
   final bool compact;
+  final double? previewHeight;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -368,7 +334,7 @@ class CameraPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              height: compact ? 190 : 255,
+              height: previewHeight ?? (compact ? 240 : 360),
               width: double.infinity,
               child: Stack(
                 fit: StackFit.expand,
@@ -398,14 +364,28 @@ class CameraPanel extends StatelessWidget {
                       label: camera.isRunning ? 'CAMERA LIVE' : 'CAMERA OFF',
                     ),
                   ),
-                  if (!camera.isRunning && !camera.isStarting)
+                  if ((!camera.isRunning && !camera.isStarting) ||
+                      camera.canSwitchCamera)
                     Positioned(
                       right: 12,
                       top: 10,
-                      child: IconButton.filledTonal(
-                        onPressed: () => unawaited(camera.start()),
-                        icon: const Icon(Icons.refresh),
-                        tooltip: 'Start or retry camera',
+                      child: Row(
+                        children: [
+                          if (!camera.isRunning && !camera.isStarting)
+                            IconButton.filledTonal(
+                              onPressed: () => unawaited(camera.start()),
+                              icon: const Icon(Icons.refresh),
+                              tooltip: 'Start or retry camera',
+                            ),
+                          if (camera.canSwitchCamera)
+                            IconButton.filledTonal(
+                              onPressed: camera.isStarting
+                                  ? null
+                                  : () => unawaited(camera.switchCamera()),
+                              icon: const Icon(Icons.flip_camera_android),
+                              tooltip: 'Switch front/rear camera',
+                            ),
+                        ],
                       ),
                     ),
                   if (camera.isStarting)
@@ -436,12 +416,24 @@ class CameraPanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    'Cabin count: ${camera.peopleCount}   •   Floor: ${camera.detectedFloor == null ? 'waiting for marker' : floorLabel(camera.detectedFloor!)}',
+                    'People inside: ${camera.peopleCount}   •   Floor: ${camera.detectedFloor == null ? 'waiting for marker' : floorLabel(camera.detectedFloor!)}   •   Direction: ${camera.detectedFloor == null ? 'unknown' : camera.direction.label}',
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                       fontSize: 13,
                     ),
                   ),
+                  if (!compact) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      'Using ${camera.cameraLensLabel} · OCR: ${camera.detectedText}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                   if (camera.errorMessage != null) ...[
                     const SizedBox(height: 7),
                     Text(
@@ -539,188 +531,6 @@ class LiftStatusCard extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _DemoControls extends StatelessWidget {
-  const _DemoControls({required this.lift, required this.repository});
-  final LiftStatus lift;
-  final LiftRepository repository;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(7, 0, 7, 14),
-    child: Wrap(
-      spacing: 7,
-      runSpacing: 6,
-      children: [
-        for (final floor in [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-          if (floor != lift.currentFloor)
-            ActionChip(
-              label: Text(
-                floor == -1
-                    ? 'B'
-                    : floor == 0
-                    ? 'G'
-                    : '$floor',
-              ),
-              onPressed: () => _run(
-                context,
-                () => repository.setDemoLift(
-                  id: lift.id,
-                  floor: floor,
-                  direction: floor > lift.currentFloor
-                      ? LiftDirection.up
-                      : LiftDirection.down,
-                ),
-              ),
-            ),
-        ActionChip(
-          avatar: const Icon(Icons.stop_circle_outlined, size: 17),
-          label: const Text('Set idle'),
-          onPressed: () => _run(
-            context,
-            () => repository.setDemoLift(
-              id: lift.id,
-              direction: LiftDirection.idle,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _QueueCard extends StatelessWidget {
-  const _QueueCard({required this.queue, required this.repository});
-  final FloorQueue queue;
-  final LiftRepository repository;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(bottom: 9),
-    child: Padding(
-      padding: const EdgeInsets.all(15),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  floorLabel(queue.floor),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
-                  ),
-                ),
-              ),
-              Text(
-                '${queue.total} waiting',
-                style: const TextStyle(
-                  color: Color(0xFF52736D),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _QueueCount(
-                  label: 'Going up',
-                  count: queue.upCount,
-                  onChange: (n) => _run(
-                    context,
-                    () => repository.changeQueue(
-                      floor: queue.floor,
-                      direction: 'up',
-                      difference: n,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _QueueCount(
-                  label: 'Going down',
-                  count: queue.downCount,
-                  onChange: (n) => _run(
-                    context,
-                    () => repository.changeQueue(
-                      floor: queue.floor,
-                      direction: 'down',
-                      difference: n,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _QueueCount extends StatelessWidget {
-  const _QueueCount({
-    required this.label,
-    required this.count,
-    required this.onChange,
-  });
-  final String label;
-  final int count;
-  final ValueChanged<int> onChange;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-    decoration: BoxDecoration(
-      color: const Color(0xFFF3F8F6),
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: const TextStyle(fontSize: 11)),
-              Text(
-                '$count',
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-        ),
-        IconButton(
-          onPressed: () => onChange(-1),
-          icon: const Icon(Icons.remove_circle_outline),
-          visualDensity: VisualDensity.compact,
-        ),
-        IconButton(
-          onPressed: () => onChange(1),
-          icon: const Icon(Icons.add_circle_outline),
-          visualDensity: VisualDensity.compact,
-        ),
-      ],
-    ),
-  );
-}
-
-Future<void> _run(BuildContext context, Future<void> Function() action) async {
-  try {
-    await action();
-  } catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Could not save: $error')));
-    }
   }
 }
 
