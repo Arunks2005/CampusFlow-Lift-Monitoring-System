@@ -209,10 +209,15 @@ class _FloorTrackingPage extends StatelessWidget {
     children: [
       const _SectionHeading(
         title: 'Lift floor tracking',
-        subtitle: 'Camera OCR reads a visible floor marker',
+        subtitle: 'Point the camera at the floor number',
       ),
       const SizedBox(height: 14),
-      CameraPanel(camera: camera, previewHeight: 360),
+      CameraPanel(
+        camera: camera,
+        previewHeight: (MediaQuery.sizeOf(context).height * 0.48)
+            .clamp(250.0, 480.0)
+            .toDouble(),
+      ),
       const SizedBox(height: 12),
       StreamBuilder<List<LiftStatus>>(
         stream: lifts,
@@ -233,7 +238,7 @@ class _FloorTrackingPage extends StatelessWidget {
         },
       ),
       const _InfoNote(
-        text: 'The floor and direction update after two matching OCR readings. Hold a clear marker (B, G, or 1–10) in view. The app stores floor, direction, people count and timestamp; it never uploads video.',
+        text: 'Hold one number steady. Use -1 for Basement, 0 for Ground, or 1–10 for upper floors.',
       ),
     ],
   );
@@ -249,10 +254,15 @@ class _CabinPage extends StatelessWidget {
     children: [
       const _SectionHeading(
         title: 'Cabin people count',
-        subtitle: 'Estimate people visible inside Lift 1',
+        subtitle: 'People visible inside Lift 1',
       ),
       const SizedBox(height: 14),
-      CameraPanel(camera: camera, previewHeight: 360),
+      CameraPanel(
+        camera: camera,
+        previewHeight: (MediaQuery.sizeOf(context).height * 0.48)
+            .clamp(250.0, 480.0)
+            .toDouble(),
+      ),
       const SizedBox(height: 12),
       StreamBuilder<List<LiftStatus>>(
         stream: lifts,
@@ -286,14 +296,20 @@ class _CabinPage extends StatelessWidget {
                           style: Theme.of(context).textTheme.headlineMedium
                               ?.copyWith(fontWeight: FontWeight.w800),
                         ),
-                        const Text('people currently detected in Lift 1'),
+                        const Text('people inside Lift 1'),
                       ],
                     ),
                   ),
-                  const Icon(Icons.circle, size: 9, color: Color(0xFF159675)),
+                  Icon(
+                    Icons.circle,
+                    size: 9,
+                    color: lift.isStale
+                        ? Colors.orange
+                        : const Color(0xFF159675),
+                  ),
                   const SizedBox(width: 5),
-                  const Text(
-                    'Live',
+                  Text(
+                    lift.isStale ? 'Last known' : 'Live',
                     style: TextStyle(
                       color: Color(0xFF087E78),
                       fontWeight: FontWeight.w700,
@@ -306,7 +322,7 @@ class _CabinPage extends StatelessWidget {
         },
       ),
       const _InfoNote(
-        text: 'The model counts visible person-shaped detections, including people seen from behind. Fully hidden or heavily occluded people may be missed. Video stays on this device.',
+        text: 'Keep the cabin in view. Video stays on this device.',
       ),
     ],
   );
@@ -342,7 +358,7 @@ class CameraPanel extends StatelessWidget {
                   if (camera.isAvailable &&
                       preview != null &&
                       preview.value.isInitialized)
-                    CameraPreview(preview)
+                    Center(child: CameraPreview(preview))
                   else
                     Container(
                       color: const Color(0xFFE3F1EC),
@@ -377,7 +393,7 @@ class CameraPanel extends StatelessWidget {
                               icon: const Icon(Icons.refresh),
                               tooltip: 'Start or retry camera',
                             ),
-                          if (camera.canSwitchCamera)
+                          if (camera.canSwitchCamera && camera.isRunning)
                             IconButton.filledTonal(
                               onPressed: camera.isStarting
                                   ? null
@@ -425,7 +441,7 @@ class CameraPanel extends StatelessWidget {
                   if (!compact) ...[
                     const SizedBox(height: 5),
                     Text(
-                      'Using ${camera.cameraLensLabel} · OCR: ${camera.detectedText}',
+                      '${camera.cameraLensLabel} · Last number: ${camera.detectedText}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -515,7 +531,7 @@ class LiftStatusCard extends StatelessWidget {
                   ),
                   if (isCamera)
                     const Text(
-                      'CAMERA DEMO',
+                      'CABIN CAMERA',
                       style: TextStyle(
                         color: Color(0xFF087E78),
                         fontSize: 10,

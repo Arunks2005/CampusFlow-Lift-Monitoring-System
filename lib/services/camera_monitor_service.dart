@@ -9,6 +9,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 
 import '../models/lift_models.dart';
 import 'lift_repository.dart';
+import 'cabin_visibility.dart';
 
 /// Owns the in-app camera preview and on-device floor/person inference.
 /// Video frames are never sent to Supabase; only aggregate telemetry is sent.
@@ -19,6 +20,7 @@ class CameraMonitorService extends ChangeNotifier {
   CameraController? controller;
   List<CameraDescription> _availableCameras = const [];
   CameraLensDirection _preferredLensDirection = CameraLensDirection.back;
+  final _visibility = CabinVisibility();
   YoloModel? _personModel;
   final TextRecognizer _textRecognizer = TextRecognizer();
   bool isStarting = false;
@@ -194,6 +196,15 @@ class CameraMonitorService extends ChangeNotifier {
     _inferenceBusy = true;
     try {
       final camera = cameraController.description;
+      final rotation = Platform.isAndroid
+          ? CameraFrame.rotationFor(
+              sensorOrientation: camera.sensorOrientation,
+              deviceOrientation: CameraFrame.degreesFor(
+                cameraController.value.deviceOrientation.name,
+              ),
+              frontCamera: camera.lensDirection == CameraLensDirection.front,
+            )
+          : 0;
       final result = await model.detectFrame(
         CameraFrame(
           width: image.width,
@@ -207,26 +218,25 @@ class CameraMonitorService extends ChangeNotifier {
                 bytesPerPixel: plane.bytesPerPixel ?? 1,
               ),
           ],
-          rotation: Platform.isAndroid
-              ? CameraFrame.rotationFor(
-                  sensorOrientation: camera.sensorOrientation,
-                  deviceOrientation: CameraFrame.degreesFor(
-                    cameraController.value.deviceOrientation.name,
-                  ),
-                  frontCamera:
-                      camera.lensDirection == CameraLensDirection.front,
-                )
-              : 0,
+          rotation: rotation,
         ),
       );
       if (result != null && !_disposed) {
-        final count = result.detections
-            .where(
-              (detection) =>
-                  detection.label.toLowerCase() == 'person' &&
-                  detection.confidence >= 0.35,
-            )
-            .length;
+        var count = 0;
+        for (final person in result.detections) {
+          if (_disposed || controller != cameraController) return;
+          if (person.label.toLowerCase() == 'person' &&
+              person.confidence >= 0.35 &&
+              await _visibility.accepts(
+                image,
+                person.box,
+                rotation,
+                Platform.isAndroid,
+              )) {
+            count++;
+          }
+        }
+        if (_disposed || controller != cameraController) return;
         _recordCount(count);
       }
 
@@ -297,12 +307,16 @@ class CameraMonitorService extends ChangeNotifier {
     final recognized = await _textRecognizer.processImage(input);
     if (_disposed) return;
     final text = recognized.text.trim();
-    if (text.isNotEmpty && detectedText != text) {
+    final floor = parseFloorText(text);
+    if (floor != null && detectedText != text) {
       detectedText = text;
       notifyListeners();
     }
-    final floor = parseFloorText(text);
-    if (floor == null) return;
+    if (floor == null) {
+      _floorCandidate = null;
+      _floorCandidateHits = 0;
+      return;
+    }
     if (_floorCandidate == floor) {
       _floorCandidateHits++;
     } else {
@@ -356,7 +370,8 @@ class CameraMonitorService extends ChangeNotifier {
       );
       errorMessage = null;
     } catch (error) {
-      errorMessage = 'Supabase update failed: ${error.toString()}';
+      debugPrint('Lift status update failed: $error');
+      errorMessage = 'Lift status could not sync. Check your connection.';
     }
     if (!_disposed) notifyListeners();
   }
@@ -404,5 +419,6 @@ class CameraMonitorService extends ChangeNotifier {
   Future<void> _disposeResources() async {
     await _stopResources();
     await _textRecognizer.close();
+    await _visibility.close();
   }
 }

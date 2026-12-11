@@ -5,7 +5,7 @@ CampusFlow is a mobile lift-monitoring app for the CHRIST University Central Blo
 ## What is included
 
 - **Overview:** Supabase Realtime status, freshness labels, a live camera preview, and Lift 1's cabin count.
-- **Floor tracking:** a larger camera preview, ML Kit OCR for a visible floor marker (`B`/`Basement`, `G`/`Ground`, or a floor number), and direction inferred from successive floor changes. Two matching reads are required before accepting a floor; the direction becomes Idle after the floor remains unchanged.
+- **Floor tracking:** a larger camera preview, ML Kit OCR for a visible floor marker (`-1` for Basement, `0` for Ground, or `1` through `10`), and direction inferred from successive floor changes. Two matching reads are required before accepting a floor; the direction becomes Idle after the floor remains unchanged.
 - **Cabin count:** on-device YOLO person detection for Lift 1. The camera button switches between rear and front cameras when the device offers both.
 - **Supabase:** `lift_status` and `lift_floor_queues` only. Both are configured for Realtime and use Row Level Security.
 
@@ -67,7 +67,7 @@ flutter analyze
 flutter test
 ```
 
-The tests cover floor names and the OCR parser, not camera accuracy. For the paper demo, hold one large, high-contrast floor label steady in the camera view (for example `G`, `Basement`, or `4`) and keep it clear of other text. Check **Floor tracking** for the OCR result, floor and direction, and **Cabin count** for the detected people. In Supabase Table Editor, `lift_status` should update the `lift_1` row; the app's Realtime view should reflect it. Place visible people in the camera view to inspect the cabin estimate. The camera must be pointed into the cabin; it cannot count people outside the view.
+The tests cover floor names and the OCR parser, not camera accuracy. For the paper demo, hold one large, high-contrast floor label steady in the camera view (for example `0`, `-1`, or `4`) and keep it clear of other text. Check **Floor tracking** for the OCR result, floor and direction, and **Cabin count** for the detected people. In Supabase Table Editor, `lift_status` should update the `lift_1` row; the app's Realtime view should reflect it. Place visible people in the camera view to inspect the cabin estimate. The camera must be pointed into the cabin; it cannot count people outside the view.
 
 ## Supabase database
 
@@ -95,3 +95,17 @@ Person detection uses a community YOLOv8n TensorFlow Lite float16 export with th
 - The camera estimates visible people; hidden or heavily occluded people may be missed. Increasing preview size/resolution does not guarantee detection at a particular distance.
 - OCR must see a clear marker; arbitrary handwriting and glare may not be read reliably.
 - The prototype is intended for Android/iOS phones. Desktop builds show the dashboard but do not start this mobile camera pipeline.
+
+
+## Cabin visibility and Android distribution
+
+YOLO locates each passenger before the base ML Kit pose detector checks their crop.
+At least seven of twelve shoulder, elbow, wrist, hip, knee and ankle landmarks must
+fall inside the crop with a score of 0.7 or higher. This estimates visibility.
+Rear views and crowded cabins need testing on the deployment phone.
+
+For Google Play, set storeFile, storePassword, keyAlias and keyPassword in
+android/key.properties for your upload keystore, then run
+`flutter build appbundle --release`. Without those settings the release build
+uses the local debug key for device testing. For direct installation use
+`flutter build apk --release --split-per-abi` and select the APK for the phone.

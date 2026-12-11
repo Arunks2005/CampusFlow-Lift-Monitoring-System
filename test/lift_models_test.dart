@@ -17,13 +17,13 @@ void main() {
   });
 
   group('parseFloorText', () {
-    test('understands floor names and lift display words', () {
-      expect(parseFloorText('Basement'), -1);
-      expect(parseFloorText('B'), -1);
-      expect(parseFloorText('Ground Floor'), 0);
-      expect(parseFloorText('G'), 0);
-      expect(parseFloorText('Floor 7'), 7);
-      expect(parseFloorText('10th Floor'), 10);
+    test('accepts numeric floors only', () {
+      for (var floor = -1; floor <= 10; floor++) {
+        expect(parseFloorText(' $floor '), floor);
+      }
+      for (final marker in ['B', 'G', 'Floor 7', '10th', '4.5', '4 5', '-2']) {
+        expect(parseFloorText(marker), isNull);
+      }
     });
 
     test('accepts a simple paper-demo number and rejects out of range', () {
