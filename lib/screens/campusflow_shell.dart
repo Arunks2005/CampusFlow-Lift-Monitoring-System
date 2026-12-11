@@ -19,7 +19,7 @@ class _CampusFlowShellState extends State<CampusFlowShell>
     with WidgetsBindingObserver {
   late final LiftRepository _repository;
   late final CameraMonitorService _camera;
-  late final Stream<List<LiftStatus>> _liftsStream;
+  late Stream<List<LiftStatus>> _liftsStream;
   int _selectedTab = 0;
 
   @override
@@ -50,12 +50,28 @@ class _CampusFlowShellState extends State<CampusFlowShell>
     super.dispose();
   }
 
+  void _refreshLiftData() {
+    setState(() => _liftsStream = _repository.watchLifts());
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
-      _OverviewPage(lifts: _liftsStream, camera: _camera),
-      _FloorTrackingPage(lifts: _liftsStream, camera: _camera),
-      _CabinPage(lifts: _liftsStream, camera: _camera),
+      _OverviewPage(
+        lifts: _liftsStream,
+        camera: _camera,
+        onRetry: _refreshLiftData,
+      ),
+      _FloorTrackingPage(
+        lifts: _liftsStream,
+        camera: _camera,
+        onRetry: _refreshLiftData,
+      ),
+      _CabinPage(
+        lifts: _liftsStream,
+        camera: _camera,
+        onRetry: _refreshLiftData,
+      ),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -143,9 +159,14 @@ class _CampusFlowShellState extends State<CampusFlowShell>
 }
 
 class _OverviewPage extends StatelessWidget {
-  const _OverviewPage({required this.lifts, required this.camera});
+  const _OverviewPage({
+    required this.lifts,
+    required this.camera,
+    required this.onRetry,
+  });
   final Stream<List<LiftStatus>> lifts;
   final CameraMonitorService camera;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) => _PageFrame(
@@ -161,7 +182,7 @@ class _OverviewPage extends StatelessWidget {
         stream: lifts,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return _ErrorCard(message: snapshot.error.toString());
+            return _ErrorCard(onRetry: onRetry);
           }
           if (!snapshot.hasData) {
             return const _LoadingCard();
@@ -210,9 +231,14 @@ class _OverviewPage extends StatelessWidget {
 }
 
 class _FloorTrackingPage extends StatelessWidget {
-  const _FloorTrackingPage({required this.lifts, required this.camera});
+  const _FloorTrackingPage({
+    required this.lifts,
+    required this.camera,
+    required this.onRetry,
+  });
   final Stream<List<LiftStatus>> lifts;
   final CameraMonitorService camera;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) => _PageFrame(
@@ -233,7 +259,7 @@ class _FloorTrackingPage extends StatelessWidget {
         stream: lifts,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return _ErrorCard(message: snapshot.error.toString());
+            return _ErrorCard(onRetry: onRetry);
           }
           if (!snapshot.hasData) {
             return const _LoadingCard();
@@ -255,9 +281,14 @@ class _FloorTrackingPage extends StatelessWidget {
 }
 
 class _CabinPage extends StatelessWidget {
-  const _CabinPage({required this.lifts, required this.camera});
+  const _CabinPage({
+    required this.lifts,
+    required this.camera,
+    required this.onRetry,
+  });
   final Stream<List<LiftStatus>> lifts;
   final CameraMonitorService camera;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) => _PageFrame(
@@ -277,6 +308,9 @@ class _CabinPage extends StatelessWidget {
       StreamBuilder<List<LiftStatus>>(
         stream: lifts,
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return _ErrorCard(onRetry: onRetry);
+          }
           if (!snapshot.hasData) {
             return const _LoadingCard();
           }
@@ -694,15 +728,23 @@ class _LoadingCard extends StatelessWidget {
 }
 
 class _ErrorCard extends StatelessWidget {
-  const _ErrorCard({required this.message});
-  final String message;
+  const _ErrorCard({required this.onRetry});
+  final VoidCallback onRetry;
   @override
   Widget build(BuildContext context) => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
-      child: Text(
-        'Could not load Supabase data: $message',
-        style: const TextStyle(color: Color(0xFFB3261E)),
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off_outlined, color: Color(0xFFB3261E)),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Text(
+              'Live lift data is unavailable. Check your connection.',
+            ),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
       ),
     ),
   );
