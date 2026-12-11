@@ -28,9 +28,12 @@ class CampusFlowApp extends StatelessWidget {
         surface: const Color(0xFFF8FBFA),
       ),
       scaffoldBackgroundColor: const Color(0xFFF2F7F5),
+      visualDensity: VisualDensity.standard,
       appBarTheme: const AppBarTheme(
         backgroundColor: Color(0xFFF2F7F5),
         surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
       ),
       cardTheme: CardThemeData(
         color: Colors.white,
@@ -38,6 +41,18 @@ class CampusFlowApp extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(22),
           side: const BorderSide(color: Color(0xFFE0EBE7)),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: const Color(0xFFE9F1EE),
+        indicatorColor: const Color(0xFFCDEBE4),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            fontSize: 12,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
+          ),
         ),
       ),
     ),

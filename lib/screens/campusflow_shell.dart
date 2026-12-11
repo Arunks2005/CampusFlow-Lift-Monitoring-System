@@ -108,7 +108,17 @@ class _CampusFlowShellState extends State<CampusFlowShell>
       ),
       body: SafeArea(
         top: false,
-        child: IndexedStack(index: _selectedTab, children: pages),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) =>
+              FadeTransition(opacity: animation, child: child),
+          child: KeyedSubtree(
+            key: ValueKey(_selectedTab),
+            child: pages[_selectedTab],
+          ),
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedTab,
@@ -238,7 +248,7 @@ class _FloorTrackingPage extends StatelessWidget {
         },
       ),
       const _InfoNote(
-        text: 'Hold one number steady. Use -1 for Basement, 0 for Ground, or 1–10 for upper floors.',
+        text: 'Hold one clear floor number steady. Use -1 for Basement, 0 for Ground, and 1 to 10 for upper floors.',
       ),
     ],
   );
