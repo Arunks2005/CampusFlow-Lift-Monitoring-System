@@ -48,8 +48,8 @@ create policy "Public can read active lift status"
 drop policy if exists "Demo clients can update demo lift status" on public.lift_status;
 create policy "Demo clients can update demo lift status"
   on public.lift_status for update to anon, authenticated
-  using (active and source = 'demo')
-  with check (active and source = 'demo');
+  using (active and source = 'demo' and lift_id = 'lift_1')
+  with check (active and source = 'demo' and lift_id = 'lift_1');
 
 drop policy if exists "Public can read lift floor queues" on public.lift_floor_queues;
 create policy "Public can read lift floor queues"

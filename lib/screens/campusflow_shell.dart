@@ -173,7 +173,7 @@ class _OverviewPage extends StatelessWidget {
     children: [
       _SectionHeading(
         title: 'Lift activity',
-        subtitle: 'Live view from the Central Block',
+        subtitle: 'Current lift floor, direction and cabin occupancy',
       ),
       const SizedBox(height: 14),
       CameraPanel(camera: camera, compact: true),
@@ -217,8 +217,7 @@ class _OverviewPage extends StatelessWidget {
               const SizedBox(height: 22),
               _SectionHeading(
                 title: 'Lift status',
-                subtitle:
-                    'Lift 1 uses this camera; remaining lifts await data feeds',
+                subtitle: 'Latest reported status for active lifts; old readings are marked stale',
               ),
               const SizedBox(height: 10),
               for (final lift in data) LiftStatusCard(lift: lift),
