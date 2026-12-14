@@ -27,6 +27,8 @@ class CameraMonitorService extends ChangeNotifier {
   bool isRunning = false;
   bool isAvailable = false;
   String? errorMessage;
+  String? peopleCountWarning;
+  String? floorReadingWarning;
   String statusMessage = 'Starting the camera…';
   String detectedText = 'Waiting for a floor marker…';
   int? detectedFloor;
@@ -43,6 +45,8 @@ class CameraMonitorService extends ChangeNotifier {
   int? _previousConfirmedFloor;
   DateTime? _previousFloorTime;
   bool _inferenceBusy = false;
+  bool _floorBusy = false;
+  bool _peopleProcessingFailed = false;
 
   LiftDirection get direction => _direction;
   String get cameraLensLabel => activeCameraLabel;
@@ -62,11 +66,16 @@ class CameraMonitorService extends ChangeNotifier {
 
   Future<void> start() async {
     if (isStarting || isRunning || _disposed) return;
+    final resetPoseDetector = _peopleProcessingFailed;
     isStarting = true;
     errorMessage = null;
+    peopleCountWarning = null;
+    floorReadingWarning = null;
+    _peopleProcessingFailed = false;
     statusMessage = 'Requesting camera access…';
     notifyListeners();
     try {
+      if (resetPoseDetector) await _visibility.reset();
       if (!Platform.isAndroid && !Platform.isIOS) {
         throw UnsupportedError(
           'The live camera and AI count are available in the Android/iOS app.',
@@ -187,11 +196,21 @@ class CameraMonitorService extends ChangeNotifier {
   Future<void> _processFrame(CameraImage image) async {
     final cameraController = controller;
     final model = _personModel;
-    if (cameraController == null ||
-        model == null ||
-        !cameraController.value.isInitialized) {
+    if (cameraController == null || !cameraController.value.isInitialized) {
       return;
     }
+
+    // OCR has its own schedule and starts before YOLO/pose inference. A slow
+    // cabin-count frame must not delay floor-number capture.
+    final now = DateTime.now();
+    if (!_floorBusy &&
+        now.difference(_lastOcrAt) >= const Duration(milliseconds: 350)) {
+      _lastOcrAt = now;
+      _floorBusy = true;
+      unawaited(_readFloorSafely(image, cameraController));
+    }
+
+    if (model == null || _peopleProcessingFailed) return;
     if (_inferenceBusy) return;
     _inferenceBusy = true;
     try {
@@ -239,15 +258,11 @@ class CameraMonitorService extends ChangeNotifier {
         if (_disposed || controller != cameraController) return;
         _recordCount(count);
       }
-
-      final now = DateTime.now();
-      if (now.difference(_lastOcrAt) >= const Duration(milliseconds: 1300)) {
-        _lastOcrAt = now;
-        await _readFloor(image, cameraController);
-      }
     } catch (error) {
       if (!_disposed) {
-        errorMessage = 'Camera processing issue: ${error.toString()}';
+        debugPrint('Camera inference issue: $error');
+        _peopleProcessingFailed = true;
+        peopleCountWarning = 'People counting paused after a camera-processing error. Floor-number scanning continues. Pause, then Retry the camera to try again.';
         notifyListeners();
       }
     } finally {
@@ -263,6 +278,7 @@ class CameraMonitorService extends ChangeNotifier {
     final changed = peopleCount != smoothed;
     peopleCount = smoothed;
     lastDetectionAt = DateTime.now();
+    peopleCountWarning = null;
     if (changed) {
       notifyListeners();
     }
@@ -305,7 +321,8 @@ class CameraMonitorService extends ChangeNotifier {
       ),
     );
     final recognized = await _textRecognizer.processImage(input);
-    if (_disposed) return;
+    if (_disposed || controller != cameraController) return;
+    floorReadingWarning = null;
     final text = recognized.text.trim();
     final floor = parseFloorText(text);
     if (floor != null && detectedText != text) {
@@ -351,6 +368,23 @@ class CameraMonitorService extends ChangeNotifier {
         'Reading ${floorLabel(floor)} • ${_direction.label.toLowerCase()}';
     notifyListeners();
     unawaited(_publishIfReady(force: true));
+  }
+
+  Future<void> _readFloorSafely(
+    CameraImage image,
+    CameraController cameraController,
+  ) async {
+    try {
+      await _readFloor(image, cameraController);
+    } catch (error) {
+      if (!_disposed && controller == cameraController) {
+        debugPrint('Floor OCR issue: $error');
+        floorReadingWarning = 'Floor-number reading had a temporary issue.';
+        notifyListeners();
+      }
+    } finally {
+      _floorBusy = false;
+    }
   }
 
   Future<void> _publishIfReady({bool force = false}) async {
@@ -399,7 +433,7 @@ class CameraMonitorService extends ChangeNotifier {
         if (activeController.value.isStreamingImages) {
           await activeController.stopImageStream();
         }
-        while (_inferenceBusy) {
+        while (_inferenceBusy || _floorBusy) {
           await Future<void>.delayed(const Duration(milliseconds: 25));
         }
         await activeController.dispose();

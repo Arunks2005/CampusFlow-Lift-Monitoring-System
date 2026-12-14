@@ -493,12 +493,18 @@ class CameraPanel extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (camera.errorMessage != null) ...[
+                  for (final message in [
+                    camera.errorMessage,
+                    camera.peopleCountWarning,
+                    camera.floorReadingWarning,
+                  ].whereType<String>()) ...[
                     const SizedBox(height: 7),
                     Text(
-                      camera.errorMessage!,
-                      style: const TextStyle(
-                        color: Color(0xFFB3261E),
+                      message,
+                      style: TextStyle(
+                        color: message == camera.errorMessage
+                            ? const Color(0xFFB3261E)
+                            : const Color(0xFF8A5A00),
                         fontSize: 12,
                       ),
                     ),
